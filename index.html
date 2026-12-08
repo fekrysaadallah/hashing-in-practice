@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Hashing in practice</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 3rem auto; padding: 0 1rem; max-width: 680px; font: 16px/1.6 system-ui, sans-serif; color: #202b38; background: #f6f8fa; }
+    h1 { margin-bottom: .25rem; font-size: 2rem; }
+    h2 { margin-top: 0; font-size: 1.3rem; }
+    p { color: #546171; }
+    nav { display: flex; gap: .5rem; margin: 1.5rem 0; }
+    button, input, textarea { font: inherit; }
+    button { cursor: pointer; padding: .6rem 1rem; border: 1px solid #c8d0d9; border-radius: 6px; background: white; color: inherit; }
+    button[aria-selected="true"], button[type="submit"] { background: #2459a6; color: white; border-color: #2459a6; }
+    button:disabled { opacity: .6; cursor: wait; }
+    section { padding: 1.5rem; border: 1px solid #dce2e8; border-radius: 8px; background: white; }
+    label { display: block; margin-top: 1rem; font-weight: 600; }
+    input, textarea { display: block; width: 100%; padding: .6rem; margin: .4rem 0 1rem; border: 1px solid #aab6c4; border-radius: 5px; }
+    textarea { font: .85rem/1.5 monospace; resize: vertical; }
+    :focus-visible { outline: 3px solid #85b7ff; outline-offset: 2px; }
+    .actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+    output { display: block; margin-top: 1rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+    output[data-error="true"] { color: #b42318; }
+    footer { margin: 1rem 0; font-size: .85rem; color: #546171; }
+  </style>
+</head>
+<body>
+  <h1>Hashing in practice</h1>
+  <p>Two small examples. Create a hash, change the input, and verify it.</p>
+
+  <nav role="tablist" aria-label="Hashing use cases">
+    <button id="password-tab" role="tab" aria-controls="password-panel" aria-selected="true">Passwords</button>
+    <button id="file-tab" role="tab" aria-controls="file-panel" aria-selected="false" tabindex="-1">Files &amp; certificates</button>
+  </nav>
+
+  <section id="password-panel" role="tabpanel" aria-labelledby="password-tab">
+    <h2>Password hashing</h2>
+    <p>Scrypt adds a random salt, so the same password gets a different hash each time. Verification checks the password against the saved hash.</p>
+    <ol>
+      <li>Generate a random salt and encode the password as bytes.</li>
+      <li>Use Python's scrypt function to derive the password hash.</li>
+      <li>Store the settings, salt, and hash together.</li>
+      <li>Verify by hashing with the saved salt and comparing the results.</li>
+    </ol>
+    <form data-endpoint="password">
+      <label for="password">Password</label>
+      <input id="password" name="password" type="password" autocomplete="new-password" required>
+      <label for="password-hash">Saved hash</label>
+      <textarea id="password-hash" name="hash" rows="4" placeholder="Generate a hash or paste one here" spellcheck="false"></textarea>
+      <div class="actions">
+        <button type="submit" value="hash">Hash password</button>
+        <button type="submit" value="verify">Verify password</button>
+      </div>
+      <output aria-live="polite"></output>
+    </form>
+  </section>
+
+  <section id="file-panel" role="tabpanel" aria-labelledby="file-tab" hidden>
+    <h2>File &amp; certificate verification</h2>
+    <p>SHA-256 fingerprints the file's bytes. Changing its contents changes the hash. Use an expected hash from a trusted source to check integrity.</p>
+    <ol>
+      <li>Create a SHA-256 hasher.</li>
+      <li>Read the file in small chunks and update the hasher.</li>
+      <li>Get the final hexadecimal fingerprint.</li>
+      <li>Compare it with the expected fingerprint.</li>
+    </ol>
+    <form data-endpoint="file">
+      <label for="file">File or certificate</label>
+      <input id="file" name="file" type="file" required>
+      <label for="file-hash">Expected SHA-256 hash</label>
+      <textarea id="file-hash" name="hash" rows="3" placeholder="Generate a hash or paste a known fingerprint" spellcheck="false"></textarea>
+      <div class="actions">
+        <button type="submit" value="hash">Hash file</button>
+        <button type="submit" value="verify">Verify file</button>
+      </div>
+      <output aria-live="polite"></output>
+    </form>
+    <p>This checks file integrity, including certificate files. It does not validate a certificate's issuer, signature, or expiry.</p>
+  </section>
+
+  <footer>Local learning demo · Request limit: 16 MiB · No passwords, hashes, or uploaded files are saved by the app.</footer>
+
+  <script>
+    const tabs = [...document.querySelectorAll('[role="tab"]')];
+    tabs.forEach((tab, index) => {
+      tab.addEventListener('click', () => {
+        tabs.forEach(item => {
+          const selected = item === tab;
+          item.setAttribute('aria-selected', String(selected));
+          item.tabIndex = selected ? 0 : -1;
+          document.getElementById(item.getAttribute('aria-controls')).hidden = !selected;
+        });
+      });
+      tab.addEventListener('keydown', event => {
+        let next;
+        if (event.key === 'ArrowRight') next = (index + 1) % tabs.length;
+        if (event.key === 'ArrowLeft') next = (index - 1 + tabs.length) % tabs.length;
+        if (event.key === 'Home') next = 0;
+        if (event.key === 'End') next = tabs.length - 1;
+        if (next === undefined) return;
+        event.preventDefault();
+        tabs[next].focus();
+        tabs[next].click();
+      });
+    });
+
+    document.querySelectorAll('form').forEach(form => {
+      form.addEventListener('submit', async event => {
+        event.preventDefault();
+        const action = event.submitter?.value || 'hash';
+        const output = form.querySelector('output');
+        const buttons = form.querySelectorAll('button');
+        output.dataset.error = 'false';
+        output.textContent = 'Working…';
+        buttons.forEach(button => button.disabled = true);
+        try {
+          const data = new FormData(form);
+          if (action === 'verify' && !data.get('hash').trim()) {
+            throw new Error('Paste or generate a hash first.');
+          }
+          const options = { method: 'POST', body: data };
+          if (form.dataset.endpoint === 'password') {
+            options.headers = { 'Content-Type': 'application/json' };
+            options.body = JSON.stringify(Object.fromEntries(data));
+          }
+          const response = await fetch(`/api/${form.dataset.endpoint}/${action}`, options);
+          const result = await response.json();
+          if (!response.ok) throw new Error(result.error || 'Request failed.');
+          if (action === 'hash') {
+            form.elements.hash.value = result.hash;
+            output.textContent = 'Hash generated. You can now verify it against the input.';
+          } else {
+            output.textContent = result.valid ? 'Match — verification passed.' : 'No match — verification failed.';
+          }
+        } catch (error) {
+          output.dataset.error = 'true';
+          output.textContent = error.message;
+        } finally {
+          buttons.forEach(button => button.disabled = false);
+        }
+      });
+    });
+  </script>
+</body>
+</html>
